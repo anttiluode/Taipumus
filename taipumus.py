@@ -32,7 +32,7 @@ def decode(th):
     return dict(ret=torch.sigmoid(th[...,0]),gp=th[...,1].exp(),gm=th[...,2].exp(),temp=th[...,3].exp(),rho=.5**(1/th[...,4].clamp(0,7).exp()),w=th[...,5])
 
 @torch.no_grad()
-def rollout(th,arm,tp,force=None,state=None,keep=False):
+def rollout(th,arm,tp,force=None,state=None,keep=False,imposed=None):
     """th [G,P,6]; arm [P] index; tp arrays [G,N,T..]. Returns right-choice [G,P,N,T] (bool) or means."""
     f32=lambda x:torch.as_tensor(x,device=DEV)
     z,flip,gum=f32(tp["z"]),f32(tp["flip"]),f32(tp["gum"]);G,P=th.shape[:2];N,t=z.shape[1:]
@@ -40,7 +40,9 @@ def rollout(th,arm,tp,force=None,state=None,keep=False):
     s,f=state if state else (torch.zeros(G,P,N,K,device=DEV),torch.zeros(G,P,N,K,device=DEV));w=p["w"]*(arm!=0)
     R=torch.zeros(G,P,device=DEV);acts=[]
     for i in range(t):
-        a=(s+w*f+p["temp"]*gum[:,None,:,i]).argmax(-1,keepdim=True);ok=a[...,0]==z[:,None,:,i]
+        a=(s+w*f+p["temp"]*gum[:,None,:,i]).argmax(-1,keepdim=True)
+        if imposed is not None and imposed[i]>=0:a=torch.full_like(a,int(imposed[i]))   # practice chosen by someone else
+        ok=a[...,0]==z[:,None,:,i]
         r=(ok^flip[:,None,:,i]) if force is None else torch.full_like(ok,bool(force))
         R+=r.float().mean(-1);r=r[...,None].float()
         s=(s*p["ret"]).scatter_add(-1,a,(r*p["gp"]-(1-r)*p["gm"]).expand_as(a))
